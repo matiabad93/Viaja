@@ -36,7 +36,9 @@ const sparse=structuredClone(generated);
 sparse.days[1].activities=stops.slice(0,2);
 const reviewed=normalizeGeminiIdeas(sparse,trip.start,4,'Intenso');
 assert.ok(reviewed.warnings.some(w=>w.includes('ritmo Intenso')||w.includes('El ritmo Intenso')),'Disclose underfilled intense days without faking stops');
+import {mock} from 'node:test';
 const original=globalThis.fetch;
+mock.timers.enable({apis:['Date'],now:new Date('2026-11-25T12:00:00Z')});
 try{
  let prompt='';
  globalThis.fetch=async(_url,init)=>{
@@ -67,4 +69,4 @@ try{
  assert.ok(detail.includes('dayAdviceFromAgenda(selected)')&&detail.includes('day-practical-guide'),'Detail screen shows daily advice');
  assert.ok(detail.includes("plan.trip.pace==='Intenso'")&&detail.includes('activity-expanded-guide'),'Intense activity descriptions are visible without manually opening each one');
  console.log('PASS: 10 rich Alsace activities, daily logistics, 11-stop normalization, realistic arrival/departure, and visible detail UI');
-}finally{globalThis.fetch=original;}
+}finally{globalThis.fetch=original;mock.timers.reset();}
