@@ -64,7 +64,10 @@ assert.equal(partiallyGenerated.days[3].activities.length,0,'Retain a blank miss
 assert.ok(partiallyGenerated.warnings.some(w=>w.includes('no completó')));
 assert.throws(()=>normalizeGeminiIdeas({summary:'no activities',days:provider.days.map(d=>({...d,activities:[]}))},trip.start,4),/ninguna actividad/,'Do not fabricate an entire empty itinerary');
 
+// Keep the historical Alsace fixture deterministic without changing production date validation.
+import {mock} from 'node:test';
 const previousFetch=globalThis.fetch;
+mock.timers.enable({apis:['Date'],now:new Date('2026-11-25T12:00:00Z')});
 try{
  let systemPrompt='';
  globalThis.fetch=async(_url,init)=>{
@@ -94,4 +97,4 @@ try{
  assert.match(systemPrompt,/06:30/,'Early departures explicitly govern the schedule');
  assert.match(systemPrompt,/3 noches.*4 fechas/,'Number of nights must not be confused with calendar days');
  console.log('PASS: four-day Alsace itinerary with three hotel nights, duplicate transfers, early departure and imperfect Gemini data');
-}finally{globalThis.fetch=previousFetch;}
+}finally{globalThis.fetch=previousFetch;mock.timers.reset();}
