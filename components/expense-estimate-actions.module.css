@@ -49,3 +49,5 @@
 @media(max-width:430px){.filterGrid{grid-template-columns:minmax(0,1fr)}}
 
 .actions{width:90px;min-width:90px}.amount{text-align:right}.actionSpacer{flex:0 0 44px;width:44px;height:44px}.confirmAction:disabled{opacity:.35;cursor:not-allowed;background:transparent;transform:none}
+
+.heading{flex-wrap:wrap}.splitDialog{width:min(520px,calc(100% - 24px));max-height:85dvh;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:20px;background:var(--surface);color:var(--ink)}.splitDialog::backdrop{background:#0008}.splitRow{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}.splitRow strong{white-space:nowrap}.editor fieldset{min-width:0;border:1px solid var(--line);border-radius:12px;padding:12px}.editor fieldset input{min-height:0;width:20px;height:20px}
