@@ -1,11 +1,13 @@
 'use client';
-import {useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Plus,Wallet,Trash2,Pencil,Check,Undo2,Plane,Hotel,Utensils,Bus,Ticket,ShoppingBag,MoreHorizontal} from 'lucide-react';
 import {newId,money,spent,budgetSpent,extraSpent,dateLabel} from '../lib/travel';
 import type {Plan,Expense} from '../lib/travel';
 import {projectedCosts} from '../lib/trip-feasibility';
 import type {ProjectedCost} from '../lib/trip-feasibility';
 import {editProjectedCost} from '../lib/expense-estimates';
+import {getCurrentSession} from '../lib/supabase-client';
+import {listTripMemberEmails,listTripMembers} from '../lib/trip-collaboration';
 import {ConfirmDialog} from './confirm-dialog';
 import styles from './expense-estimate-actions.module.css';
 
@@ -18,6 +20,16 @@ type Editor={mode:'pending'|'register'|'new'|'edit';value:Expense;amount:string}
 type Removal={kind:'pending'|'recorded';id:string;label:string};
 
 export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:(p:Plan)=>boolean;readOnly?:boolean}){
+ const me=getCurrentSession()?.user.id||'';
+ const [people,setPeople]=useState<{id:string;name:string}[]>([]);
+ const [peopleReady,setPeopleReady]=useState(false);
+ const [splitOpen,setSplitOpen]=useState(false);
+ const dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{let alive=true;setPeopleReady(false);setPeople([]);if(!plan.collaboration)return;
+  Promise.all([listTripMembers(plan.id),listTripMemberEmails(plan.id)]).then(([members,emails])=>{if(!alive)return;const names=new Map(emails.map(e=>[e.user_id,e.email]));setPeople(Array.from(new Set([plan.collaboration!.ownerId,...members.map(m=>m.user_id)])).map(id=>({id,name:names.get(id)||'Integrante '+id.slice(0,6)})));setPeopleReady(true)}).catch(()=>{if(alive)setPeopleReady(false)});return()=>{alive=false};
+ },[plan.id,plan.collaboration?.ownerId,plan.collaboration?.memberCount]);
+ useEffect(()=>{if(splitOpen&&!dialog.current?.open)dialog.current?.showModal();else if(!splitOpen&&dialog.current?.open)dialog.current.close()},[splitOpen]);
+ const nameOf=(id?:string)=>id?(id===me?'Vos':people.find(p=>p.id===id)?.name||'Integrante '+id.slice(0,6)):'Sin identificar';
  const [tab,setTab]=useState<'pending'|'recorded'>('pending');
  const [editor,setEditor]=useState<Editor|null>(null);
  const [removal,setRemoval]=useState<Removal|null>(null);
@@ -37,7 +49,7 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
  const openPending=(item:ProjectedCost,mode:'pending'|'register')=>open(mode,{id:'',label:item.label,category:item.category,date:mode==='register'?today():item.date,amount:item.amount,originalAmount:item.amount,currency:'EUR',rate:1,linkedActivityId:item.activityId});
  const registerDirect=(item:ProjectedCost)=>{
   if(readOnly||paidIds.has(item.activityId)||!pending.some(p=>p.activityId===item.activityId)||!Number.isFinite(item.amount)||item.amount<=0||item.amount>1000000)return;
-  const expense:Expense={id:newId(),label:item.label,category:item.category,date:today(),amount:item.amount,originalAmount:item.amount,currency:'EUR',rate:1,linkedActivityId:item.activityId};
+  const expense:Expense={createdBy:me||undefined,paidBy:me||undefined,splitBetween:peopleReady?people.map(p=>p.id):undefined,id:newId(),label:item.label,category:item.category,date:today(),amount:item.amount,originalAmount:item.amount,currency:'EUR',rate:1,linkedActivityId:item.activityId};
   if(onChange({...plan,expenses:[...expenses,expense]})){close()}else setError('No se pudo registrar el gasto.');
  };
  const undoRecorded=(item:Expense)=>{
@@ -58,7 +70,7 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
   }else{
    if(original<=0||!value.date){setError('Ingresá un importe mayor a cero y una fecha válida.');return}
    if(mode==='register'&&(!pending.some(p=>p.activityId===value.linkedActivityId)||paidIds.has(value.linkedActivityId))){setError('Este gasto ya no está pendiente. Cerrá el formulario y revisá el registro.');return}
-   const next:Expense={...value,label,id:value.id||newId(),originalAmount:original,rate,amount:Math.round(original*rate*100)/100};
+   const next:Expense={...value,createdBy:mode==='edit'?value.createdBy:me||undefined,paidBy:value.paidBy||(mode==='edit'?undefined:me||undefined),splitBetween:value.splitBetween||(mode==='edit'||!peopleReady?undefined:people.map(p=>p.id)),label,id:value.id||newId(),originalAmount:original,rate,amount:Math.round(original*rate*100)/100};
    if(!Number.isFinite(next.amount)||next.amount<=0||next.amount>1000000){setError('Revisá el importe convertido a euros.');return}
    if(!onChange({...plan,expenses:[...expenses.filter(x=>x.id!==next.id),next]})){setError('No se pudo guardar el gasto.');return}
    setTab('recorded');setCategory('Todas');setDate('');
@@ -70,6 +82,13 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
   const next=removal.kind==='pending'?editProjectedCost(plan,removal.id,null):{...plan,expenses:expenses.filter(e=>e.id!==removal.id)};
   if(next&&onChange(next)){setRemoval(null);close()}else setError('No se pudo eliminar el gasto.');
  };
+ const balances=new Map<string,number>();
+ let unassigned=0;
+ for(const e of expenses){const ids=Array.from(new Set(e.splitBetween||[]));if(!e.paidBy||!ids.length){unassigned++;continue}const cents=Math.round(e.amount*100);balances.set(e.paidBy,(balances.get(e.paidBy)||0)+cents);ids.forEach((id,i)=>balances.set(id,(balances.get(id)||0)-Math.floor(cents/ids.length)-(i<cents%ids.length?1:0)))}
+ const debtors=Array.from(balances).filter(([,n])=>n<0).map(([id,n])=>({id,n:-n}));
+ const creditors=Array.from(balances).filter(([,n])=>n>0).map(([id,n])=>({id,n}));
+ const transfers:{from:string;to:string;cents:number}[]=[];
+ for(const d of debtors)for(const cr of creditors){const cents=Math.min(d.n,cr.n);if(cents>0){transfers.push({from:d.id,to:cr.id,cents});d.n-=cents;cr.n-=cents}}
  const showEditor=(editor:Editor)=>{
   const isPending=editor.mode==='pending',isRegister=editor.mode==='register',isNew=editor.mode==='new';
   const editorCategories=isPending?pendingCategories:Array.from(new Set([...categories,editor.value.category]));
@@ -81,6 +100,7 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
     {!isPending&&<label>Moneda<select value={editor.value.currency||'EUR'} onChange={e=>patch({currency:e.target.value,rate:e.target.value==='EUR'?1:undefined})}>{['EUR','USD','GBP','CHF','PLN','ARS','BRL'].map(c=><option key={c}>{c}</option>)}</select></label>}
     {!isPending&&editor.value.currency!=='EUR'&&<label className="full">Valor en euros de 1 {editor.value.currency}<input required type="number" min=".000001" step="any" inputMode="decimal" value={editor.value.rate||''} onChange={e=>patch({rate:Number(e.target.value)})}/><small>Ingresá la cotización utilizada en tu pago.</small></label>}
     <label>Categoría<select value={editor.value.category} onChange={e=>patch({category:e.target.value})}>{editorCategories.map(c=><option key={c}>{c}</option>)}</select></label>
+    {!isPending&&plan.collaboration&&peopleReady&&<><label>Pagó<select value={editor.value.paidBy||(isNew?me:'')} onChange={e=>patch({paidBy:e.target.value})}><option value="">Sin identificar</option>{Array.from(new Set([...people.map(p=>p.id),...(editor.value.paidBy?[editor.value.paidBy]:[])])).map(id=><option key={id} value={id}>{nameOf(id)}</option>)}</select></label><fieldset className="full"><legend>Dividir entre (partes iguales)</legend>{Array.from(new Set([...people.map(p=>p.id),...(editor.value.splitBetween||[])])).map(id=><label key={id} style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" checked={(editor.value.splitBetween||(isNew?people.map(p=>p.id):[])).includes(id)} onChange={e=>{const ids=editor.value.splitBetween||(isNew?people.map(p=>p.id):[]);patch({splitBetween:e.target.checked?[...ids,id]:ids.filter(x=>x!==id)})}}/>{nameOf(id)}</label>)}</fieldset></>}
     {!isPending&&<label>Fecha del gasto<input required type="date" value={editor.value.date} onChange={e=>patch({date:e.target.value})}/></label>}
    </div>
    {error&&<p role="alert" className="error">{error}</p>}
@@ -91,7 +111,7 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
   </form>
  };
  return <section className={styles.panel}>
-  <div className={styles.heading}><h2>Gastos</h2>{!readOnly&&<button className="primary" onClick={()=>open('new',blank())}><Plus size={18}/>Agregar gasto</button>}</div>
+  <div className={styles.heading}><h2>Gastos</h2>{plan.collaboration&&<button type="button" className="secondary" onClick={()=>setSplitOpen(true)}>Dividir gastos</button>}{!readOnly&&<button className="primary" onClick={()=>open('new',blank())}><Plus size={18}/>Agregar gasto</button>}</div>
   <div className={styles.summary}>
    <div className={styles.balance}><span>Disponible para gastos diarios</span><strong>{hasBudget?money(remaining):'Sin presupuesto'}</strong>{hasBudget&&<><progress max={plan.trip.budget} value={Math.min(plan.trip.budget,Math.max(0,daily))} aria-label="Presupuesto diario utilizado"/><small>{money(daily)} de {money(plan.trip.budget)} utilizados</small></>}</div>
    <div className={styles.stats}><div><span>Pendientes</span><b>{money(pendingTotal)}</b></div><div><span>Registrados</span><b>{money(total)}</b></div></div>
@@ -114,7 +134,7 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
    </div>})}
    {active==='recorded'&&filteredRecorded.map(item=>{const Icon=icons[item.category]||Wallet;return <div className={styles.line} key={item.id}>
     <span className={styles.categoryIcon}><Icon size={20} aria-hidden="true"/></span>
-    <div className={styles.lineText}><strong>{item.label}</strong><small>{dateLabel(item.date)} · {item.category}{item.currency&&item.currency!=='EUR'?' · '+item.originalAmount+' '+item.currency:''}</small></div>
+    <div className={styles.lineText}><strong>{item.label}</strong><small>{dateLabel(item.date)} · {item.category}{item.currency&&item.currency!=='EUR'?' · '+item.originalAmount+' '+item.currency:''}</small>{plan.collaboration&&<small>Agregó: {nameOf(item.createdBy)} · Pagó: {nameOf(item.paidBy)}</small>}</div>
     <b className={styles.amount}>{money(item.amount)}</b>
     {!readOnly&&<div className={styles.actions}><button type="button" className={styles.iconAction} title="Editar gasto" aria-label={'Editar gasto '+item.label} onClick={()=>open('edit',{...item,currency:item.currency||'EUR',originalAmount:item.originalAmount??item.amount,rate:item.rate??1})}><Pencil size={18} aria-hidden="true"/></button>{item.linkedActivityId?<button type="button" className={styles.iconAction} title="Volver a pendientes" aria-label={'Volver a pendientes: '+item.label} onClick={()=>undoRecorded(item)}><Undo2 size={18} aria-hidden="true"/></button>:<span className={styles.actionSpacer} aria-hidden="true"/>}</div>}
    </div>})}
@@ -122,6 +142,7 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
   </div>
   {active==='recorded'&&expenses.length>0&&<details className={styles.breakdown}><summary>Ver gastos por categoría</summary>{Array.from(new Set(expenses.map(e=>e.category))).map(c=>{const sum=expenses.filter(e=>e.category===c).reduce((n,e)=>n+Math.round(e.amount*100),0)/100;return <div className="category-row" key={c}><div><span>{c}</span><b>{money(sum)}</b></div><progress max={total||1} value={sum} aria-label={c}/></div>})}</details>}
   {!editor&&error&&<p role="alert" className="error">{error}</p>}
+  <dialog ref={dialog} onClose={()=>setSplitOpen(false)} className={styles.splitDialog} aria-labelledby="split-title"><div className={styles.editorHeader}><h3 id="split-title">Dividir gastos</h3><button type="button" className="secondary" onClick={()=>setSplitOpen(false)}>Cerrar</button></div><p>Balance en euros · partes iguales por gasto.</p>{!peopleReady&&<p>No se pudo cargar el equipo todavía.</p>}{unassigned>0&&<p role="status">{unassigned} gastos sin reparto completo. Editalos en Registrados para incluirlos.</p>}{Array.from(new Set([...people.map(p=>p.id),...balances.keys()])).map(id=><div className={styles.splitRow} key={id}><span>{nameOf(id)}</span><strong>{money((balances.get(id)||0)/100)}</strong></div>)}<h3>Cómo saldar las cuentas</h3>{transfers.length?transfers.map((t,i)=><div className={styles.splitRow} key={i}><span>{nameOf(t.from)} → {nameOf(t.to)}</span><strong>{money(t.cents/100)}</strong></div>):<p>No hay transferencias calculadas.</p>}</dialog>
   <ConfirmDialog open={!!removal} title={removal?.kind==='pending'?'¿Quitar gasto pendiente?':'¿Eliminar gasto registrado?'} description={removal?.kind==='pending'?'Se quitará el gasto de la lista, sin modificar tu itinerario.':'Se eliminará el pago del total. Si está vinculado a una actividad, volverá a Pendientes.'} confirmLabel="Eliminar" onCancel={()=>setRemoval(null)} onConfirm={remove}/>
  </section>
 }
