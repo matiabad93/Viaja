@@ -48,6 +48,7 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
  const close=()=>{setEditor(null);setError('')};
  const openPending=(item:ProjectedCost,mode:'pending'|'register')=>open(mode,{id:'',label:item.label,category:item.category,date:mode==='register'?today():item.date,amount:item.amount,originalAmount:item.amount,currency:'EUR',rate:1,linkedActivityId:item.activityId});
  const registerDirect=(item:ProjectedCost)=>{
+  if(plan.collaboration&&!peopleReady){setError('Esperá a que se cargue el equipo para registrar el gasto.');return}
   if(readOnly||paidIds.has(item.activityId)||!pending.some(p=>p.activityId===item.activityId)||!Number.isFinite(item.amount)||item.amount<=0||item.amount>1000000)return;
   const expense:Expense={createdBy:me||undefined,paidBy:me||undefined,splitBetween:peopleReady?people.map(p=>p.id):undefined,id:newId(),label:item.label,category:item.category,date:today(),amount:item.amount,originalAmount:item.amount,currency:'EUR',rate:1,linkedActivityId:item.activityId};
   if(onChange({...plan,expenses:[...expenses,expense]})){close()}else setError('No se pudo registrar el gasto.');
@@ -68,9 +69,10 @@ export function ExpensePanel({plan,onChange,readOnly=false}:{plan:Plan;onChange:
    const next=editProjectedCost(plan,value.linkedActivityId||'',original,label,value.category as typeof pendingCategories[number]);
    if(!next||!onChange(next)){setError('No se pudo guardar el gasto pendiente.');return}
   }else{
+   if(plan.collaboration&&peopleReady&&value.splitBetween?.length===0){setError('Seleccioná al menos una persona para dividir el gasto.');return}
    if(original<=0||!value.date){setError('Ingresá un importe mayor a cero y una fecha válida.');return}
    if(mode==='register'&&(!pending.some(p=>p.activityId===value.linkedActivityId)||paidIds.has(value.linkedActivityId))){setError('Este gasto ya no está pendiente. Cerrá el formulario y revisá el registro.');return}
-   const next:Expense={...value,createdBy:mode==='edit'?value.createdBy:me||undefined,paidBy:value.paidBy||(mode==='edit'?undefined:me||undefined),splitBetween:value.splitBetween||(mode==='edit'||!peopleReady?undefined:people.map(p=>p.id)),label,id:value.id||newId(),originalAmount:original,rate,amount:Math.round(original*rate*100)/100};
+   const next:Expense={...value,createdBy:mode==='edit'?value.createdBy:me||undefined,paidBy:value.paidBy===undefined?(mode==='edit'?undefined:me||undefined):value.paidBy||undefined,splitBetween:value.splitBetween||(mode==='edit'||!peopleReady?undefined:people.map(p=>p.id)),label,id:value.id||newId(),originalAmount:original,rate,amount:Math.round(original*rate*100)/100};
    if(!Number.isFinite(next.amount)||next.amount<=0||next.amount>1000000){setError('Revisá el importe convertido a euros.');return}
    if(!onChange({...plan,expenses:[...expenses.filter(x=>x.id!==next.id),next]})){setError('No se pudo guardar el gasto.');return}
    setTab('recorded');setCategory('Todas');setDate('');
