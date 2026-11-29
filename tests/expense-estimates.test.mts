@@ -46,7 +46,10 @@ const forecastUI=readFileSync(new URL('../components/expense-panel.tsx',import.m
 const actionsCSS=readFileSync(new URL('../components/expense-estimate-actions.module.css',import.meta.url),'utf8');
 assert.ok(forecastUI.includes("aria-label={'Editar pendiente de '+item.label}"));
 assert.ok(forecastUI.includes("aria-label={'Registrar gasto de '+item.label}"));
-assert.ok(forecastUI.includes("onClick={()=>openPending(item,'register')}"),'Registrar abre primero el formulario');
+assert.ok(forecastUI.includes("onClick={()=>registerDirect(item)}"),'Registrar confirma directamente');
+assert.ok(forecastUI.includes("disabled={item.amount<=0}"),'Los importes cero conservan el botón deshabilitado');
+assert.ok(forecastUI.includes("onClick={()=>undoRecorded(item)}"),'Un pago vinculado puede volver a pendientes');
+assert.ok(forecastUI.includes("createdBy:me||undefined"),'Registra el autor desde la sesión');
 assert.ok(forecastUI.includes("filter(item=>!paidIds.has(item.activityId))"),'Los pagos registrados salen de Pendientes');
 assert.ok(forecastUI.includes("paidIds.has(value.linkedActivityId)"),'Evita registrar dos veces');
 assert.ok(forecastUI.includes("Confirmar gasto"));
